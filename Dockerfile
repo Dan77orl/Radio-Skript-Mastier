@@ -17,9 +17,9 @@ RUN apt-get update \
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
+# drizzle-kit is a regular dependency (not dev) so it lands here and
+# `npx drizzle-kit push` works inside the image — see DEPLOY.md, step 4.
 RUN npm ci --omit=dev && npm cache clean --force
-# drizzle-kit: schema push on deploy (npm run db:push inside the container)
-RUN npm install --no-save drizzle-kit@^0.31.8
 COPY --from=build /app/dist ./dist
 COPY drizzle.config.ts ./
 COPY shared ./shared

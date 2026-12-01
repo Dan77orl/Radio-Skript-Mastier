@@ -43,10 +43,10 @@ git clone https://github.com/Dan77orl/Radio-Skript-Mastier.git radioscripter
 cd radioscripter
 cp .env.example .env
 nano .env        # POSTGRES_PASSWORD, SESSION_SECRET (openssl rand -hex 32), ADMIN_EMAILS, APP_PORT
-docker compose up -d --build
+docker compose build app
 # накатить схему БД (drizzle-kit push — миграции в проекте не используются)
-docker compose exec app npx drizzle-kit push
-docker compose restart app
+docker compose run --rm app npx drizzle-kit push
+docker compose up -d
 ```
 
 Проверка: `curl -I http://127.0.0.1:5100` → должен ответить сервер.
@@ -75,12 +75,27 @@ docker compose restart app
 
 ## 4. Обновление версии
 
+Схему накатываем ДО того, как поднять новый контейнер: `run --rm` запускает
+новый образ разово, пока старый продолжает работать. Новые колонки старому
+коду не мешают, а новый код стартует уже на готовой схеме — без минуты
+ошибок «column … does not exist».
+
 ```bash
 cd /opt/apps/radioscripter
-git pull
-docker compose up -d --build
-docker compose exec app npx drizzle-kit push   # если менялась схема
+# код на сервер — rsync с машины разработчика (git на сервере нет):
+#   rsync -az --checksum --exclude node_modules --exclude dist --exclude .git \
+#     --exclude .env --exclude '.env.*' --exclude data --exclude public/audio \
+#     --exclude public/uploads --exclude seed-prod.dump --exclude attached_assets \
+#     --exclude .claude --exclude .agents ./ root@<сервер>:/opt/apps/radioscripter/
+docker compose build app
+docker compose run --rm app npx drizzle-kit push   # если менялась схема
+docker compose up -d app
 ```
+
+`drizzle-kit` лежит в обычных зависимостях (не dev) именно для этого: образ
+ставит только `--omit=dev`, и dev-пакета в нём не было бы. Если push
+спрашивает подтверждение про потерю данных — прочитать, что именно он хочет
+удалить, прежде чем соглашаться.
 
 ## Заметки
 
