@@ -7,7 +7,21 @@
  * at once.
  */
 
-export const ELEVENLABS_MODEL_ID = "eleven_v3";
+/** Models the operator can pick. Both are steered by bracketed audio tags. */
+export const TTS_MODELS = ["eleven_v3", "eleven_v4"] as const;
+export type TtsModelId = (typeof TTS_MODELS)[number];
+
+export const ELEVENLABS_MODEL_ID: TtsModelId = "eleven_v3";
+
+/** Settings / request value → a model we support; anything else falls back to v3. */
+export function resolveTtsModel(modelId?: string | null): TtsModelId {
+  return (TTS_MODELS as readonly string[]).includes(modelId ?? "") ? (modelId as TtsModelId) : ELEVENLABS_MODEL_ID;
+}
+
+/** v3 and the v4 family read [tags] as delivery directions instead of words. */
+export function supportsAudioTags(modelId: string): boolean {
+  return modelId === "eleven_v3" || modelId.startsWith("eleven_v4");
+}
 export const ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_192";
 /** Available on every plan; 192 kbps needs Creator or above. */
 export const ELEVENLABS_FALLBACK_FORMAT = "mp3_44100_128";
@@ -72,20 +86,40 @@ export class ElevenLabsError extends Error {
   }
 }
 
-/** The emotion-tag vocabulary the script generator is instructed to use. */
-const EMOTION_TAG_RE = /\[(energetic|fast|slow|surprised|thoughtful|happy|sad|exclaims|announcer|serious|calm|excited|warm|dramatic|whisper|whispers|loud|gentle|playful|confident|nervous|angry|romantic|mysterious|urgent|casual|formal|ironic|sarcastic|laughs|sighs|curious)\]/gi;
+/**
+ * Audio-tag vocabulary: what the script generator and the tag annotator are
+ * allowed to write, and what gets stripped for models that would read the
+ * tags aloud. The first block is the original generator list; the rest are
+ * ElevenLabs v3/v4 reactions and pauses worth having in ads.
+ */
+export const AUDIO_TAGS = [
+  "energetic", "fast", "slow", "surprised", "thoughtful", "happy", "sad", "exclaims",
+  "announcer", "serious", "calm", "excited", "warm", "dramatic", "whisper", "whispers",
+  "loud", "gentle", "playful", "confident", "nervous", "angry", "romantic", "mysterious",
+  "urgent", "casual", "formal", "ironic", "sarcastic", "laughs", "sighs", "curious",
+  "cheerful", "friendly", "enthusiastic", "proud", "softly", "mischievously",
+  "chuckles", "giggles", "exhales", "short pause", "long pause",
+] as const;
+
+const AUDIO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.map((t) => t.replace(/ /g, "\\s+")).join("|")})\\]`, "gi");
+
+/** Remove known audio tags (speaker labels like [Анна]: are untouched). */
+export function stripAudioTags(text: string): string {
+  return text.replace(AUDIO_TAG_RE, "").replace(/[ \t]{2,}/g, " ").replace(/ +\n/g, "\n").trim();
+}
 
 /**
- * eleven_v3 is steered by bracketed audio tags — [excited], [whispers] — so
- * stripping them (correct for older models, which read tags aloud) flattens
- * v3's delivery until it sounds like the previous generation. Keep tags for
- * v3, canonicalizing the spellings that differ; strip them for anything else.
+ * eleven_v3/v4 are steered by bracketed audio tags — [excited], [whispers] —
+ * so stripping them (correct for older models, which read tags aloud)
+ * flattens the delivery until it sounds like the previous generation. Keep
+ * tags for tag-aware models, canonicalizing the spellings that differ; strip
+ * them for anything else.
  */
 export function prepareTtsText(text: string, modelId: string = ELEVENLABS_MODEL_ID): string {
-  if (modelId === "eleven_v3") {
+  if (supportsAudioTags(modelId)) {
     return text.replace(/\[whisper\]/gi, "[whispers]").replace(/\s{2,}/g, " ").trim();
   }
-  return text.replace(EMOTION_TAG_RE, "").replace(/\s{2,}/g, " ").trim();
+  return text.replace(AUDIO_TAG_RE, "").replace(/\s{2,}/g, " ").trim();
 }
 
 export interface SynthesizeOptions {

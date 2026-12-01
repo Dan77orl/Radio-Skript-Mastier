@@ -10,7 +10,8 @@ import { hasExactScriptDirective, extractDurationSecondsFromPrompt } from "@shar
 import { getHolidaysForDate, getHolidaysForYear, getHolidaysForMonth, getHolidayInfo, setCustomHolidays } from "./holidays";
 import { getPromptStrings, getGenderLabel, getDefaultHostName, getLanguageDirective, getLanguageName } from "./prompt-locale";
 import { handleSupportChat } from "./support-chat";
-import { synthesizeSpeech, describeTtsError } from "./tts";
+import { synthesizeSpeech, describeTtsError, resolveTtsModel, stripAudioTags } from "./tts";
+import { annotateAudioTags, AudioTagError } from "./audio-tags";
 import { parseImportedScripts } from "./script-import";
 import { withGeminiFallback, geminiDirectClient, testGeminiKey } from "./ai-fallback";
 import { createRateLimiter } from "./rate-limit";
@@ -788,7 +789,7 @@ function resolveFileName(template: string | null | undefined, programType: any, 
 }
 
 function stripEmotionTags(text: string): string {
-  return text.replace(/\[(energetic|fast|slow|surprised|thoughtful|happy|sad|exclaims|announcer|serious|calm|excited|warm|dramatic|whisper|loud|gentle|playful|confident|nervous|angry|romantic|mysterious|urgent|casual|formal|ironic|sarcastic)\]/gi, "").replace(/\s{2,}/g, " ").trim();
+  return stripAudioTags(text).replace(/\s{2,}/g, " ").trim();
 }
 
 function isMultiSpeakerScript(scriptText: string): boolean {
@@ -3024,6 +3025,7 @@ ${ps.minReplicas(dialogReplicas)}`;
           text,
           stability: ttsStability,
           similarityBoost: ttsSimilarityBoost,
+          modelId: resolveTtsModel(settings.ttsModel),
         });
       };
 
@@ -3549,6 +3551,7 @@ IMPORTANT: Response in JSON format:
           text,
           stability: ttsStability2,
           similarityBoost: ttsSimilarityBoost2,
+          modelId: resolveTtsModel(settings.ttsModel),
         });
       };
 
@@ -4935,6 +4938,7 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
   registerJobHandler("ad.synthesize-audio", async (payload: {
     adId: string; userId: string; voiceIds?: string[];
     speakerVoiceMap?: Record<string, string>; scriptText?: string; voiceName?: string;
+    modelId?: string;
   }) => {
     const { adId: id, userId, voiceIds, speakerVoiceMap: reqSpeakerVoiceMap, voiceName: requestVoiceName } = payload;
 
@@ -4956,6 +4960,8 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
 
           const adTtsStability = settings.ttsStability ?? 0.75;
           const adTtsSimilarityBoost = settings.ttsSimilarityBoost ?? 0.75;
+          // Per-render choice from the ad screen wins over the settings default.
+          const adTtsModel = resolveTtsModel(payload.modelId || settings.ttsModel);
 
           let finalAudioFile: string;
           let voiceNameForVersion: string;
@@ -4998,11 +5004,12 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
               const segBuffer = await synthesizeSpeech({
                 apiKey: settings.elevenLabsApiKey!,
                 voiceId: segVoiceId,
-                // Raw segment text: emotion tags survive for v3 (tts.ts
-                // strips them itself for any non-v3 model).
+                // Raw segment text: audio tags survive for v3/v4 (tts.ts
+                // strips them itself for models that would read them aloud).
                 text: seg.text,
                 stability: adTtsStability,
                 similarityBoost: adTtsSimilarityBoost,
+                modelId: adTtsModel,
               });
               const segFile = path.join(audioDir, `_ad_seg_${timestamp}_${i}.mp3`);
               await fs.writeFile(segFile, segBuffer);
@@ -5028,6 +5035,7 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
               text: scriptText,
               stability: adTtsStability,
               similarityBoost: adTtsSimilarityBoost,
+              modelId: adTtsModel,
             });
             finalAudioFile = path.join(audioDir, `ad_${id}_${timestamp}.mp3`);
             await fs.writeFile(finalAudioFile, audioBuffer);
@@ -5081,7 +5089,7 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
   app.post("/api/ads/:id/synthesize-audio", async (req, res) => {
     try {
       const { id } = req.params;
-      const { voiceIds, voiceName: requestVoiceName, speakerVoiceMap: reqSpeakerVoiceMap, scriptText: editedScriptText } = req.body;
+      const { voiceIds, voiceName: requestVoiceName, speakerVoiceMap: reqSpeakerVoiceMap, scriptText: editedScriptText, modelId: requestModelId } = req.body;
       
       const ad = await storage.getAd(id, req.session.userId!);
       if (!ad) {
@@ -5127,6 +5135,7 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
           speakerVoiceMap: reqSpeakerVoiceMap,
           scriptText,
           voiceName: requestVoiceName,
+          modelId: typeof requestModelId === "string" ? resolveTtsModel(requestModelId) : undefined,
         },
       });
       res.json({ message: "Audio generation started", jobId: job.id });
@@ -5327,7 +5336,7 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
   // whole spot over one mispronounced word.
   app.post("/api/synthesize-snippet", async (req, res) => {
     try {
-      const { text, voiceId } = req.body || {};
+      const { text, voiceId, modelId } = req.body || {};
       if (!text || typeof text !== "string" || !text.trim()) {
         return res.status(400).json({ error: "Text is required" });
       }
@@ -5349,6 +5358,7 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
         text: text.trim(),
         stability: settings.ttsStability ?? 0.75,
         similarityBoost: settings.ttsSimilarityBoost ?? 0.75,
+        modelId: resolveTtsModel(typeof modelId === "string" ? modelId : settings.ttsModel),
       });
 
       const audioDir = path.join(process.cwd(), "public", "audio");
@@ -5915,10 +5925,12 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
   app.get("/api/programs", async (req, res) => {
     try {
       const typeId = req.query.typeId as string | undefined;
-      const programsList = typeId 
+      const programsList = typeId
         ? await storage.getProgramsByType(typeId, req.session.userId!)
         : await storage.getPrograms(req.session.userId!);
-      res.json(programsList);
+      // List views never read an episode's own prompt, and prompts are most of the
+      // payload; GET /api/programs/:id still returns it in full.
+      res.json(programsList.map(({ prompt, ...rest }) => rest));
     } catch (error) {
       console.error("Error fetching programs:", error);
       res.status(500).json({ error: "Failed to fetch programs" });
@@ -6037,9 +6049,48 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
     }
   });
 
-  // Insert v3 emotion tags into an existing script without touching the words.
-  // Imported (client-approved) scripts arrive without tags, and eleven_v3
-  // reads untagged text flat — this endpoint annotates them after the fact.
+  // "Расставить теги": mark up any text with ElevenLabs v3/v4 audio tags
+  // without touching the words. Returns the tagged text; the caller puts it
+  // back into its editor, so nothing is saved until the operator says so.
+  app.post("/api/tts/annotate-tags", async (req, res) => {
+    try {
+      const body = z.object({
+        text: z.string().min(1).max(20000),
+        modelId: z.string().optional(),
+        context: z.enum(["ad", "show"]).optional(),
+      }).safeParse(req.body);
+      if (!body.success) {
+        return res.status(400).json({ error: "Invalid payload" });
+      }
+      const anthropic = await getAnthropicClient(req.session.userId);
+      if (!anthropic) {
+        return res.status(400).json({ error: "Anthropic API key not configured" });
+      }
+      const [user, settings] = await Promise.all([
+        storage.getUser(req.session.userId!),
+        storage.getSettings(req.session.userId),
+      ]);
+      const modelId = resolveTtsModel(body.data.modelId || settings?.ttsModel);
+      const text = await annotateAudioTags({
+        client: anthropic,
+        claudeModel: CLAUDE_MODEL,
+        text: body.data.text,
+        modelId,
+        context: body.data.context ?? "ad",
+        language: user?.language || "ru",
+      });
+      res.json({ text, modelId });
+    } catch (error: any) {
+      if (error instanceof AudioTagError) {
+        return res.status(422).json({ error: error.message });
+      }
+      console.error("Error annotating audio tags:", error);
+      res.status(500).json({ error: error?.message || "Failed to annotate audio tags" });
+    }
+  });
+
+  // Same markup, saved straight into an episode — the show import runs it on
+  // every imported (client-approved, untagged) script.
   app.post("/api/programs/:id/annotate-emotions", async (req, res) => {
     try {
       const program = await storage.getProgram(req.params.id, req.session.userId!);
@@ -6053,41 +6104,26 @@ IMPORTANT: Return only the new ad text without any JSON wrapping.`;
       if (!anthropic) {
         return res.status(400).json({ error: "Anthropic API key not configured" });
       }
+      const [user, settings] = await Promise.all([
+        storage.getUser(req.session.userId!),
+        storage.getSettings(req.session.userId),
+      ]);
 
-      const user = await storage.getUser(req.session.userId!);
-      const ps = getPromptStrings(user?.language || "ru");
-
-      const response = await anthropic.messages.create({
-        model: CLAUDE_MODEL,
-        max_tokens: Math.max(4000, Math.ceil(program.scriptText.length / 2)),
-        system: `Ты — режиссёр озвучки. Твоя единственная задача — расставить теги эмоций в готовом, утверждённом сценарии радиопередачи.
-
-ЖЕЛЕЗНЫЕ ПРАВИЛА:
-- НЕ меняй, не добавляй и не удаляй НИ ОДНОГО слова текста. Текст утверждён клиентом дословно.
-- Сохрани каждую строку и формат [Имя]: в начале реплик как есть.
-- Вставляй ТОЛЬКО теги из списка ниже, в начале реплики или перед сменой настроения внутри неё.
-- ${ps.emotionInstructions}
-- ${ps.emotionTags}
-- Верни ТОЛЬКО сценарий с тегами, без пояснений до или после.`,
-        messages: [{ role: "user", content: program.scriptText }],
+      const annotated = await annotateAudioTags({
+        client: anthropic,
+        claudeModel: CLAUDE_MODEL,
+        text: program.scriptText,
+        modelId: resolveTtsModel(req.body?.modelId || settings?.ttsModel),
+        context: "show",
+        language: user?.language || "ru",
       });
-
-      const textBlock = response.content.find(c => c.type === "text");
-      const annotated = (textBlock?.type === "text" ? textBlock.text : "").trim();
-
-      // The words must survive verbatim: compare with tags stripped. A large
-      // drift means the model rewrote the client's text — reject that.
-      const normalize = (s: string) => stripEmotionTags(s).replace(/\s+/g, " ").trim();
-      const before = normalize(program.scriptText);
-      const after = normalize(annotated);
-      const lengthDrift = Math.abs(after.length - before.length) / Math.max(before.length, 1);
-      if (!annotated || lengthDrift > 0.05) {
-        return res.status(422).json({ error: "Модель изменила текст сценария — эмоции не расставлены, текст не тронут" });
-      }
 
       const updated = await storage.updateProgram(program.id, req.session.userId!, { scriptText: annotated });
       res.json(updated);
     } catch (error: any) {
+      if (error instanceof AudioTagError) {
+        return res.status(422).json({ error: error.message });
+      }
       console.error("Error annotating emotions:", error);
       res.status(500).json({ error: error?.message || "Failed to annotate emotions" });
     }
@@ -7467,6 +7503,8 @@ ${psGen.singleSpeakerFormat(singleSpeakerName)}`;
           text,
           stability: progTtsStability,
           similarityBoost: progTtsSimilarityBoost,
+          // The script viewer may pick v3/v4 for this render; batch jobs use the default.
+          modelId: resolveTtsModel(req.body?.modelId || settings.ttsModel),
         });
       };
 

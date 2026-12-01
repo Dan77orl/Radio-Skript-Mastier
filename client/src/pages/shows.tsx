@@ -97,6 +97,7 @@ import { Switch } from "@/components/ui/switch";
 import type { ProgramType, Program, Settings as AppSettings, Voice } from "@shared/schema";
 import { hasLengthConstraintInPrompt } from "@shared/prompt-length";
 import { HintTooltip } from "@/components/hint-tooltip";
+import { AudioTagsToolbar, TtsModelSelect, ttsModelShort, useTtsModel } from "@/components/audio-tags-toolbar";
 
 function ScheduleScriptPopover({
   type,
@@ -338,7 +339,6 @@ export default function ShowsPage() {
   const [importCreating, setImportCreating] = useState(false);
   const [importAnnotate, setImportAnnotate] = useState(true);
   const [importAnnotateProgress, setImportAnnotateProgress] = useState<{ done: number; total: number } | null>(null);
-  const [annotatingEmotions, setAnnotatingEmotions] = useState(false);
   const [viewScriptProgram, setViewScriptProgram] = useState<Program | null>(null);
   // Re-voice a single word or phrase (e.g. with a corrected stress mark) as a
   // standalone clip the user splices into the finished render by hand.
@@ -348,6 +348,10 @@ export default function ShowsPage() {
   const [isSnippetLoading, setIsSnippetLoading] = useState(false);
   const [editingBlocks, setEditingBlocks] = useState<{ text: string; speaker: string }[] | null>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
+  // ElevenLabs v3 / v4 for renders started from this page.
+  const [ttsModel, setTtsModel] = useTtsModel();
+  const ttsModelRef = useRef(ttsModel);
+  ttsModelRef.current = ttsModel;
   const [savingScript, setSavingScript] = useState(false);
   const [generatingTypeIds, setGeneratingTypeIds] = useState<Set<string>>(new Set());
   const [pipelineTypeIds, setPipelineTypeIds] = useState<Set<string>>(new Set());
@@ -535,7 +539,7 @@ export default function ShowsPage() {
           const nextId = audioQueueRef.current[0];
           setGeneratingAudioId(nextId);
           try {
-            const response = await apiRequest("POST", `/api/programs/${nextId}/generate-audio`);
+            const response = await apiRequest("POST", `/api/programs/${nextId}/generate-audio`, { modelId: ttsModelRef.current });
             const data = await response.json();
             queryClient.invalidateQueries({ queryKey: ["/api/programs", activeTab] });
             setViewScriptProgram(prev => {
@@ -1103,7 +1107,7 @@ export default function ShowsPage() {
         setImportAnnotateProgress({ done: 0, total: data.programs.length });
         for (let i = 0; i < data.programs.length; i++) {
           try {
-            await apiRequest("POST", `/api/programs/${data.programs[i].id}/annotate-emotions`, {});
+            await apiRequest("POST", `/api/programs/${data.programs[i].id}/annotate-emotions`, { modelId: ttsModelRef.current });
           } catch {
             annotateFailures++;
           }
@@ -1444,6 +1448,11 @@ export default function ShowsPage() {
                             <FileUp className="mr-1.5 h-4 w-4" />
                             {t("shows.import")}
                           </Button>
+                        </HintTooltip>
+                        <HintTooltip hint={t("audioTags.modelHint")}>
+                          <div>
+                            <TtsModelSelect model={ttsModel} onModelChange={setTtsModel} className="w-[130px] h-8" />
+                          </div>
                         </HintTooltip>
                         {selectedPrograms.size > 0 && (
                           <HintTooltip hint={t("hints.shows.bulkVoice")}>
@@ -3053,6 +3062,13 @@ export default function ShowsPage() {
                 onChange={(e) => setEditingText(e.target.value)}
                 data-testid="textarea-edit-script"
               />
+              <AudioTagsToolbar
+                text={editingText}
+                onTagged={setEditingText}
+                model={ttsModel}
+                onModelChange={setTtsModel}
+                context="show"
+              />
               <div className="flex gap-2 justify-end">
                 <Button variant="outline" onClick={() => setEditingText(null)} data-testid="button-cancel-edit-text">
                   {t("shows.cancel")}
@@ -3077,33 +3093,18 @@ export default function ShowsPage() {
               )}
               <div className="mt-4 flex flex-wrap justify-end gap-2">
                 {viewScriptProgram?.scriptText && (
-                  <Button
-                    variant="outline"
-                    onClick={async () => {
-                      if (!viewScriptProgram) return;
-                      setAnnotatingEmotions(true);
-                      try {
-                        const res = await apiRequest("POST", `/api/programs/${viewScriptProgram.id}/annotate-emotions`, {});
-                        const updated = await res.json();
-                        setViewScriptProgram(updated);
-                        queryClient.invalidateQueries({ queryKey: ["/api/programs", activeTab] });
-                        toast({ title: t("shows.annotateDone") });
-                      } catch (e: any) {
-                        toast({ title: t("shows.annotateFailed"), description: e.message, variant: "destructive" });
-                      } finally {
-                        setAnnotatingEmotions(false);
-                      }
+                  <AudioTagsToolbar
+                    text={viewScriptProgram.scriptText}
+                    onTagged={async (tagged) => {
+                      const res = await apiRequest("PATCH", `/api/programs/${viewScriptProgram.id}`, { scriptText: tagged });
+                      const updated = await res.json();
+                      setViewScriptProgram(prev => prev && prev.id === updated.id ? { ...prev, scriptText: updated.scriptText } : prev);
+                      queryClient.invalidateQueries({ queryKey: ["/api/programs", activeTab] });
                     }}
-                    disabled={annotatingEmotions}
-                    data-testid="button-annotate-emotions"
-                  >
-                    {annotatingEmotions ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : (
-                      <Sparkles className="mr-2 h-4 w-4" />
-                    )}
-                    {t("shows.annotateEmotions")}
-                  </Button>
+                    model={ttsModel}
+                    onModelChange={setTtsModel}
+                    context="show"
+                  />
                 )}
                 {viewScriptProgram?.scriptText && (
                   <Button variant="outline" onClick={() => setEditingText(viewScriptProgram.scriptText)} data-testid="button-edit-script-text">
@@ -3131,9 +3132,9 @@ export default function ShowsPage() {
                     ) : audioQueue.includes(viewScriptProgram.id) ? (
                       <>{t("shows.inQueue", { pos: audioQueue.indexOf(viewScriptProgram.id) + 1 })}</>
                     ) : viewScriptProgram.audioUrl ? (
-                      <><Volume2 className="mr-2 h-4 w-4" /> {t("shows.revoice")}</>
+                      <><Volume2 className="mr-2 h-4 w-4" /> {t("shows.revoice")} · {ttsModelShort(ttsModel)}</>
                     ) : (
-                      <><Volume2 className="mr-2 h-4 w-4" /> {t("shows.voiceBtn")}</>
+                      <><Volume2 className="mr-2 h-4 w-4" /> {t("shows.voiceBtn")} · {ttsModelShort(ttsModel)}</>
                     )}
                   </Button>
                 )}

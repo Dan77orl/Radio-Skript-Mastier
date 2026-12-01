@@ -403,7 +403,9 @@
     "geminiKey": "Gemini API Key (reserve)",
     "geminiPlaceholder": "AIza…",
     "geminiDescription": "Reserve generator: takes over automatically when Claude is unavailable. Get a key:",
-    "geminiTestOk": "Working — answered by {{model}}"
+    "geminiTestOk": "Working — answered by {{model}}",
+    "ttsModel": "ElevenLabs model",
+    "ttsModelDesc": "Default for all voicing. Ads and shows let you pick v3 or v4 before voicing."
   },
   "voices": {
     "title": "Voices",
@@ -1507,5 +1509,14 @@
       "generatorTab": "Generate dialog scripts for specific dates",
       "scheduleTab": "View the weekly calendar of generated dialogs"
     }
+  },
+  "audioTags": {
+    "button": "Add tags",
+    "working": "Adding tags…",
+    "done": "Tags added — review the text and voice it",
+    "failed": "Could not add tags",
+    "staleText": "The text changed while tags were being added — press again",
+    "hint": "AI inserts ElevenLabs emotion tags ([excited], [whispers], [short pause]…) without changing a word",
+    "modelHint": "ElevenLabs model for voicing and tagging on this page (v3 or v4)"
   }
 }

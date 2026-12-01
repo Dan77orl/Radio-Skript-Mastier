@@ -1,7 +1,7 @@
 // TTS contract: stability quantization, error surfacing, bitrate fallback.
 // fetch is mocked — no database or API key needed.
 //   node server/__tests__/tts.test.mts
-const { quantizeStability, ElevenLabsError, describeTtsError, synthesizeSpeech, prepareTtsText } = await import("../tts.ts");
+const { quantizeStability, ElevenLabsError, describeTtsError, synthesizeSpeech, prepareTtsText, resolveTtsModel, stripAudioTags } = await import("../tts.ts");
 let bad = 0;
 const check = (n: string, ok: boolean, d = "") => { if (!ok) bad++; console.log(ok ? "  ok  " : "FAIL  ", n, d); };
 
@@ -74,6 +74,13 @@ check("v3 сохраняет теги", prepareTtsText("[excited] Привет!"
 check("v3 канонизирует whisper", prepareTtsText("[whisper] тише") === "[whispers] тише", prepareTtsText("[whisper] тише"));
 check("не-v3 вырезает теги", prepareTtsText("[excited] Привет!", "eleven_multilingual_v2") === "Привет!", prepareTtsText("[excited] Привет!", "eleven_multilingual_v2"));
 check("не-v3: несколько тегов", prepareTtsText("[warm] Добрый [slow] вечер", "eleven_flash_v2") === "Добрый вечер");
+
+// v4 is tag-aware too; the model choice falls back to v3 on junk.
+check("v4 сохраняет теги", prepareTtsText("[laughs] Ну и цены!", "eleven_v4") === "[laughs] Ну и цены!");
+check("не-v3: вырезает [short pause]", prepareTtsText("Звоните [short pause] сейчас", "eleven_flash_v2") === "Звоните сейчас");
+check("resolve: v4 остаётся", resolveTtsModel("eleven_v4") === "eleven_v4");
+check("resolve: мусор → v3", resolveTtsModel("eleven_v9") === "eleven_v3" && resolveTtsModel(null) === "eleven_v3");
+check("strip не трогает метки говорящих", stripAudioTags("[Анна]: [excited] Привет!\n[Олег]: [warm] Здравствуйте") === "[Анна]: Привет!\n[Олег]: Здравствуйте", stripAudioTags("[Анна]: [excited] Привет!\n[Олег]: [warm] Здравствуйте"));
 
 console.log(bad === 0 ? "\nВСЕ ПРОШЛИ" : `\nПРОВАЛОВ: ${bad}`);
 process.exit(bad ? 1 : 0);

@@ -62,6 +62,7 @@ import {
 } from "lucide-react";
 import type { Ad, Voice, AdPreset, AdClient } from "@shared/schema";
 import { HintTooltip } from "@/components/hint-tooltip";
+import { AudioTagsToolbar, useTtsModel } from "@/components/audio-tags-toolbar";
 
 interface ExtractedFile {
   filename: string;
@@ -135,6 +136,8 @@ export default function AdsPage() {
   const [isAutoSelectingMusic, setIsAutoSelectingMusic] = useState(false);
   const [autoSelectReasoning, setAutoSelectReasoning] = useState<string | null>(null);
   const [adSpeakerVoiceMap, setAdSpeakerVoiceMap] = useState<Record<string, string>>({});
+  // ElevenLabs v3 / v4 for this render; starts from the settings default.
+  const [ttsModel, setTtsModel] = useTtsModel();
   const [editingScriptText, setEditingScriptText] = useState<string | null>(null);
 
   const speakerColors = [
@@ -464,7 +467,7 @@ export default function AdsPage() {
 
   const synthesizeAudioMutation = useMutation({
     mutationFn: async ({ adId, voiceIds, voiceName, speakerVoiceMap, scriptText }: { adId: string; voiceIds: string[]; voiceName?: string; speakerVoiceMap?: Record<string, string>; scriptText?: string }) => {
-      const response = await apiRequest("POST", `/api/ads/${adId}/synthesize-audio`, { voiceIds, voiceName, speakerVoiceMap, scriptText });
+      const response = await apiRequest("POST", `/api/ads/${adId}/synthesize-audio`, { voiceIds, voiceName, speakerVoiceMap, scriptText, modelId: ttsModel });
       return response.json();
     },
     onSuccess: () => {
@@ -725,7 +728,7 @@ export default function AdsPage() {
     setIsSnippetLoading(true);
     setSnippetUrl(null);
     try {
-      const res = await apiRequest("POST", "/api/synthesize-snippet", { text, voiceId });
+      const res = await apiRequest("POST", "/api/synthesize-snippet", { text, voiceId, modelId: ttsModel });
       const data = await res.json();
       setSnippetUrl(data.audioUrl);
     } catch (error) {
@@ -1324,6 +1327,16 @@ export default function AdsPage() {
                   }}
                   data-testid="textarea-edit-ad-script"
                 />
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <AudioTagsToolbar
+                    text={scriptForVoices}
+                    onTagged={(tagged) => setCurrentAd(prev => prev ? { ...prev, selectedVariantText: tagged } : prev)}
+                    model={ttsModel}
+                    onModelChange={setTtsModel}
+                    context="ad"
+                  />
+                  <p className="text-xs text-muted-foreground">{t("audioTags.hint")}</p>
+                </div>
               </div>
 
               {isMultiSpeakerAd && (

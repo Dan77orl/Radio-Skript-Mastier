@@ -83,6 +83,9 @@ Must include: greeting to listeners, an interesting fact or useful tip.`),
   showHints: boolean("show_hints").default(true),
   ttsStability: real("tts_stability").default(0.75),
   ttsSimilarityBoost: real("tts_similarity_boost").default(0.75),
+  // ElevenLabs model for every render: "eleven_v3" or "eleven_v4"
+  // (server/tts.ts TTS_MODELS); the ad screen can override it per render.
+  ttsModel: text("tts_model").default("eleven_v3"),
   // Where generated audio is archived: "yandex", "google_drive" or "none".
   storageProvider: text("storage_provider").default("yandex"),
   // Long-lived Google grant. Access tokens are short-lived and derived from it,

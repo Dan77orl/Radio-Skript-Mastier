@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StorageSettings, TelegramSettings } from "@/components/settings-integrations";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -22,6 +23,7 @@ import { VoiceInput } from "@/components/voice-input";
 import { useAuth } from "@/hooks/use-auth";
 import type { Settings } from "@shared/schema";
 import { HintTooltip } from "@/components/hint-tooltip";
+import { TTS_MODEL_OPTIONS, normalizeTtsModel } from "@/components/audio-tags-toolbar";
 
 const settingsFormSchema = z.object({
   elevenLabsApiKey: z.string().optional(),
@@ -41,6 +43,7 @@ const settingsFormSchema = z.object({
   stationAttachments: z.array(z.string()).optional(),
   ttsStability: z.coerce.number().min(0).max(1).optional(),
   ttsSimilarityBoost: z.coerce.number().min(0).max(1).optional(),
+  ttsModel: z.string().optional(),
 });
 
 type SettingsFormValues = z.infer<typeof settingsFormSchema>;
@@ -95,6 +98,7 @@ export default function SettingsPage() {
       stationAttachments: [],
       ttsStability: 0.75,
       ttsSimilarityBoost: 0.75,
+      ttsModel: "eleven_v3",
     },
   });
 
@@ -118,6 +122,7 @@ export default function SettingsPage() {
         stationAttachments: settings.stationAttachments || [],
         ttsStability: settings.ttsStability ?? 0.75,
         ttsSimilarityBoost: settings.ttsSimilarityBoost ?? 0.75,
+        ttsModel: normalizeTtsModel(settings.ttsModel),
       });
     }
   }, [settings, form]);
@@ -477,6 +482,28 @@ export default function SettingsPage() {
 
                   <div className="rounded-lg border p-4 space-y-4 bg-muted/30">
                     <h4 className="text-sm font-medium">{t("settings.ttsSettings")}</h4>
+                    <FormField
+                      control={form.control}
+                      name="ttsModel"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t("settings.ttsModel")}</FormLabel>
+                          <Select value={field.value || "eleven_v3"} onValueChange={field.onChange}>
+                            <FormControl>
+                              <SelectTrigger className="w-[200px]" data-testid="select-settings-tts-model">
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              {TTS_MODEL_OPTIONS.map(m => (
+                                <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <FormDescription>{t("settings.ttsModelDesc")}</FormDescription>
+                        </FormItem>
+                      )}
+                    />
                     <div className="grid grid-cols-2 gap-4">
                       <FormField
                         control={form.control}
@@ -527,6 +554,7 @@ export default function SettingsPage() {
                         onClick={() => saveFieldMutation.mutate({
                           ttsStability: Number(form.getValues("ttsStability")),
                           ttsSimilarityBoost: Number(form.getValues("ttsSimilarityBoost")),
+                          ttsModel: normalizeTtsModel(form.getValues("ttsModel")),
                         })}
                         disabled={saveFieldMutation.isPending}
                         data-testid="button-save-tts-settings"
