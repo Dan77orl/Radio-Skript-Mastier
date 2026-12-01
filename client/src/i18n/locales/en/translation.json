@@ -458,7 +458,9 @@
     "accent": "Accent",
     "showingResults": "Showing {{shown}} of {{total}}. Refine your search for more precise results.",
     "notFound": "No voices found",
-    "enterQuery": "Enter a search query"
+    "enterQuery": "Enter a search query",
+    "loadMore": "Load more",
+    "libraryShown": "Showing {{shown}} of {{total}} ElevenLabs library voices"
   },
   "ads": {
     "title": "Ads",

@@ -63,6 +63,7 @@ import {
 import type { Ad, Voice, AdPreset, AdClient } from "@shared/schema";
 import { HintTooltip } from "@/components/hint-tooltip";
 import { AudioTagsToolbar, useTtsModel } from "@/components/audio-tags-toolbar";
+import { useVoiceLibrary } from "@/hooks/use-voice-library";
 
 interface ExtractedFile {
   filename: string;
@@ -241,22 +242,10 @@ export default function AdsPage() {
     queryKey: ["/api/ad-clients"],
   });
 
-  const voiceSearchUrl = `/api/elevenlabs/voices/search?q=${encodeURIComponent(voiceSearchQuery)}&gender=${voiceSearchGender}&language=${encodeURIComponent(voiceSearchLanguage)}`;
-  const { data: sharedVoicesData, isLoading: isSearchingVoices } = useQuery<{
-    voices: Array<{
-      voice_id: string;
-      public_owner_id: string;
-      name: string;
-      category: string;
-      labels?: { gender?: string; accent?: string; age?: string; language?: string; use_case?: string };
-      preview_url?: string;
-      description?: string;
-    }>;
-    has_more: boolean;
-  }>({
-    queryKey: [voiceSearchUrl],
-    enabled: showVoiceLibrary || adVoiceTab === "library",
-  });
+  const voiceLibraryParams = new URLSearchParams({ q: voiceSearchQuery, gender: voiceSearchGender, language: voiceSearchLanguage });
+  const voiceLibrary = useVoiceLibrary(voiceLibraryParams, showVoiceLibrary || adVoiceTab === "library");
+  const sharedVoicesData = { voices: voiceLibrary.voices, has_more: voiceLibrary.hasMore };
+  const isSearchingVoices = voiceLibrary.isLoading;
 
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
@@ -1620,6 +1609,20 @@ export default function AdsPage() {
                                 </div>
                               </div>
                             ))}
+                            {voiceLibrary.hasMore && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="mx-auto my-1"
+                                onClick={() => voiceLibrary.loadMore()}
+                                disabled={voiceLibrary.isLoadingMore}
+                                data-testid="button-ad-library-load-more"
+                              >
+                                {voiceLibrary.isLoadingMore && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                {t("voices.loadMore")} ({voiceLibrary.voices.length} / {voiceLibrary.total})
+                              </Button>
+                            )}
                           </div>
                         </ScrollArea>
                       )}
@@ -2126,6 +2129,20 @@ export default function AdsPage() {
                                 )}
                               </div>
                             ))}
+                            {voiceLibrary.hasMore && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="mx-auto my-1"
+                                onClick={() => voiceLibrary.loadMore()}
+                                disabled={voiceLibrary.isLoadingMore}
+                                data-testid="button-ad-library-load-more"
+                              >
+                                {voiceLibrary.isLoadingMore && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                {t("voices.loadMore")} ({voiceLibrary.voices.length} / {voiceLibrary.total})
+                              </Button>
+                            )}
                           </div>
                         </ScrollArea>
                       )}

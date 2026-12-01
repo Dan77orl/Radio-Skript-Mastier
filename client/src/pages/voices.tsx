@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useVoiceLibrary } from "@/hooks/use-voice-library";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -190,23 +191,17 @@ export default function VoicesPage() {
 
   const activeFilterCount = [searchGender, searchLanguage, searchAccent, searchAge, searchUseCase].filter(v => v !== "all").length;
 
-  const { data: searchData, isLoading: isSearching, isError: isSearchError } = useQuery<{ voices: ElevenLabsVoice[]; has_more: boolean; total_count: number }>({
-    queryKey: ["/api/elevenlabs/voices/search", voiceSearchQuery, searchGender, searchLanguage, searchAccent, searchAge, searchUseCase],
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      if (voiceSearchQuery) params.append("q", voiceSearchQuery);
-      if (searchGender !== "all") params.append("gender", searchGender);
-      if (searchLanguage !== "all") params.append("language", searchLanguage);
-      if (searchAccent !== "all") params.append("accent", searchAccent);
-      if (searchAge !== "all") params.append("age", searchAge);
-      if (searchUseCase !== "all") params.append("use_case", searchUseCase);
-      const res = await fetch(`/api/elevenlabs/voices/search?${params.toString()}`, { credentials: "include" });
-      if (!res.ok) throw new Error(await res.text());
-      return res.json();
-    },
-    enabled: voiceTab === "search",
-    retry: false,
-  });
+  const librarySearchParams = new URLSearchParams();
+  if (voiceSearchQuery) librarySearchParams.append("q", voiceSearchQuery);
+  if (searchGender !== "all") librarySearchParams.append("gender", searchGender);
+  if (searchLanguage !== "all") librarySearchParams.append("language", searchLanguage);
+  if (searchAccent !== "all") librarySearchParams.append("accent", searchAccent);
+  if (searchAge !== "all") librarySearchParams.append("age", searchAge);
+  if (searchUseCase !== "all") librarySearchParams.append("use_case", searchUseCase);
+  const library = useVoiceLibrary(librarySearchParams, voiceTab === "search");
+  const isSearching = library.isLoading;
+  const isSearchError = library.isError;
+  const searchData = { voices: library.voices as unknown as ElevenLabsVoice[], has_more: library.hasMore, total_count: library.total };
 
   const filteredMyVoices = elevenLabsData?.voices?.filter(v => {
     if (!myVoicesFilter) return true;
@@ -927,10 +922,21 @@ export default function VoicesPage() {
                               )}
                             </div>
                           ))}
+                          <p className="text-xs text-center text-muted-foreground pt-2">
+                            {t("voices.libraryShown", { shown: searchData.voices.length, total: searchData.total_count })}
+                          </p>
                           {searchData.has_more && (
-                            <p className="text-xs text-center text-muted-foreground py-2">
-                              {t("voices.showingResults", { shown: searchData.voices.length, total: searchData.total_count })}
-                            </p>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="mx-auto"
+                              onClick={(e) => { e.stopPropagation(); library.loadMore(); }}
+                              disabled={library.isLoadingMore}
+                              data-testid="button-library-load-more"
+                            >
+                              {library.isLoadingMore && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                              {t("voices.loadMore")}
+                            </Button>
                           )}
                         </div>
                       ) : (
